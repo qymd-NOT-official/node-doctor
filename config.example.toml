@@ -1,0 +1,47 @@
+# node-doctor 配置示例。复制成 config.toml，改成你自己的。
+# 节点名必须和控制口里显示的一字不差（emoji 也要带上）。
+
+# 没事时每这么久体检一次（秒）
+check_every = 20
+# 偏好名单全灭时多久后再扫（秒）：节点成片区死亡是有涨落的，躺平等回潮
+dead_retry = 60
+# 体检超时（秒）
+probe_timeout = 6
+# 节点测速超过这个延迟就当它半死（毫秒）
+delay_limit = 4000
+# 日志文件；相对路径 = 配置文件所在目录
+log_path = "node_doctor.log"
+
+# 控制口候选，从上到下找第一个活着的。
+# api   = 客户端内核的 mihomo 兼容控制口（/version 能通就算活）
+# proxy = 同一个客户端的本地代理口（体检流量从这里出去）
+[[controllers]]
+api = "http://127.0.0.1:12440"
+proxy = "http://127.0.0.1:12450"
+
+[[controllers]]
+api = "http://127.0.0.1:9090"
+proxy = "http://127.0.0.1:7890"
+
+# 体检目标。每个目标独立判断、独立换节点，可以配多个。
+[[targets]]
+name = "通用出口"
+# 控制口里要操作的策略组名
+group = "节点选择"
+# 拿得到 expect 状态码才算通；快、无登录页的小地址最好
+probe_url = "http://www.gstatic.com/generate_204"
+expect = 204
+# 偏好名单：换节点时按顺序试，越前越优先
+preference = ["节点B-优选", "节点C-备用", "节点D-再次"]
+# 黑名单：名不副实、出口不对、你讨厌的，永远不选
+blacklist = ["节点A-黑"]
+
+# 第二个目标示例：给特定应用单独盯一组节点。
+# 比如某个服务对出口地区挑三拣四，通用体检通不代表它通——
+# 那就让它有自己的 probe_url 和自己的策略组。
+# [[targets]]
+# name = "某挑食应用"
+# group = "应用分组"
+# probe_url = "https://api.example.com/health"
+# expect = 401          # 未带钥匙返回 401 = 网络其实是通的
+# preference = ["节点E-对该应用友好"]

@@ -1,0 +1,4 @@
+# 真实配置含你的节点名单，不进仓库
+config.toml
+node_doctor.log
+__pycache__/
