@@ -5,9 +5,13 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sys
 import tkinter as tk
+import tomllib
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -65,10 +69,14 @@ class NodeDoctorGUI(tk.Tk):
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=24, pady=(0, 24))
+        quick_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         config_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         log_frame = ttk.Frame(self.tabs, style="Card.TFrame")
-        self.tabs.add(config_frame, text="配置")
+        self.tabs.add(quick_frame, text="快速设置")
+        self.tabs.add(config_frame, text="高级设置 · TOML")
         self.tabs.add(log_frame, text="运行日志")
+
+        self._build_quick(quick_frame)
 
         self.editor = tk.Text(config_frame, wrap="none", undo=True, bg="#111827", fg="#e5e7eb",
                               insertbackground="white", selectbackground="#2563eb", relief="flat",
@@ -89,13 +97,92 @@ class NodeDoctorGUI(tk.Tk):
         self.log_view.pack(side="left", fill="both", expand=True)
         log_scroll.pack(side="right", fill="y")
 
+    def _build_quick(self, parent: ttk.Frame) -> None:
+        content = ttk.Frame(parent, style="Card.TFrame")
+        content.pack(fill="both", expand=True, padx=28, pady=24)
+        ttk.Label(content, text="常用设置", font=("Segoe UI", 16, "bold"),
+                  background="#1f2937", foreground="#f9fafb").grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(content, text="节点名单和多目标规则请在高级设置里编辑。节点选择器会直接读取客户端返回的原名。",
+                  background="#1f2937", foreground="#9ca3af").grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 18))
+        self.quick_vars = {}
+        fields = [("体检间隔（秒）", "check_every", 20), ("全灭重试（秒）", "dead_retry", 60),
+                  ("体检超时（秒）", "probe_timeout", 6), ("延迟上限（毫秒）", "delay_limit", 4000)]
+        for index, (label, key, default) in enumerate(fields):
+            row, col = 2 + index // 2, (index % 2) * 2
+            ttk.Label(content, text=label, background="#1f2937", foreground="#d1d5db").grid(row=row, column=col, sticky="w", pady=7)
+            var = tk.StringVar(value=str(default))
+            self.quick_vars[key] = var
+            ttk.Entry(content, textvariable=var, width=14).grid(row=row, column=col + 1, sticky="w", padx=(12, 32), pady=7)
+
+        ttk.Separator(content).grid(row=5, column=0, columnspan=4, sticky="ew", pady=18)
+        ttk.Label(content, text="节点读取助手", font=("Segoe UI", 13, "bold"),
+                  background="#1f2937", foreground="#f9fafb").grid(row=6, column=0, columnspan=2, sticky="w")
+        ttk.Label(content, text="策略组", background="#1f2937", foreground="#d1d5db").grid(row=7, column=0, sticky="w", pady=(12, 6))
+        self.group_var = tk.StringVar()
+        ttk.Entry(content, textvariable=self.group_var, width=28).grid(row=7, column=1, sticky="w", padx=12, pady=(12, 6))
+        ttk.Button(content, text="读取节点列表", command=self._fetch_nodes).grid(row=7, column=2, sticky="w", pady=(12, 6))
+        self.nodes = tk.Listbox(content, height=8, width=52, bg="#111827", fg="#e5e7eb",
+                                selectbackground="#2563eb", relief="flat", font=("Segoe UI", 10))
+        self.nodes.grid(row=8, column=0, columnspan=3, sticky="nsew", pady=(4, 16))
+        content.rowconfigure(8, weight=1)
+        content.columnconfigure(3, weight=1)
+        ttk.Button(content, text="应用快速设置", style="Accent.TButton", command=self._apply_quick).grid(row=9, column=0, sticky="w")
+
+    def _apply_quick(self) -> None:
+        text = self.editor.get("1.0", "end-1c")
+        for key, var in self.quick_vars.items():
+            value = var.get().strip()
+            if not value.isdigit():
+                messagebox.showerror("设置无效", f"{key} 需要填写数字")
+                return
+            import re
+            text, count = re.subn(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", text, count=1)
+            if not count:
+                text = f"{key} = {value}\\n" + text
+        self.editor.delete("1.0", "end")
+        self.editor.insert("1.0", text)
+        self._save_config()
+
+    def _fetch_nodes(self) -> None:
+        group = self.group_var.get().strip()
+        if not group:
+            messagebox.showinfo("需要策略组", "先填写控制口里的策略组名称")
+            return
+        try:
+            raw = tomllib.loads(self.editor.get("1.0", "end-1c"))
+            controller = raw.get("controllers", [])[0]
+            url = controller["api"].rstrip("/") + "/proxies/" + urllib.parse.quote(group, safe="")
+            with urllib.request.urlopen(url, timeout=3) as response:
+                data = json.loads(response.read())
+            names = data.get("all", [])
+        except Exception as exc:
+            messagebox.showerror("读取失败", f"无法读取控制口节点列表。\n{exc}")
+            return
+        self.nodes.delete(0, "end")
+        for name in names:
+            self.nodes.insert("end", name)
+
     def _load_config(self) -> None:
         if not self.config_path.exists():
             example = ROOT / "config.example.toml"
             if example.exists():
                 self.editor.insert("1.0", example.read_text(encoding="utf-8"))
+                self._sync_quick_from_editor()
             return
         self.editor.insert("1.0", self.config_path.read_text(encoding="utf-8"))
+        self._sync_quick_from_editor()
+
+    def _sync_quick_from_editor(self) -> None:
+        try:
+            raw = tomllib.loads(self.editor.get("1.0", "end-1c"))
+        except tomllib.TOMLDecodeError:
+            return
+        for key, var in self.quick_vars.items():
+            if key in raw:
+                var.set(str(raw[key]))
+        targets = raw.get("targets", [])
+        if targets:
+            self.group_var.set(str(targets[0].get("group", "")))
 
     def _choose_config(self) -> None:
         selected = filedialog.askopenfilename(title="选择 TOML 配置", initialdir=ROOT,
