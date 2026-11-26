@@ -5,4 +5,4 @@ If Not CreateObject("Scripting.FileSystemObject").FileExists(pythonw) Then
   pythonw = "pythonw.exe"
 End If
 shell.CurrentDirectory = folder
-shell.Run """" & pythonw & """ """" & folder & "\node_doctor_gui.py"""", 1, False
+shell.Run """" & pythonw & """ """ & folder & "\node_doctor_gui.py"""", 1, False
