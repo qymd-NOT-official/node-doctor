@@ -81,6 +81,7 @@ class NodeDoctorGUI(tk.Tk):
         self.configure(bg="#111827")
         self.process: subprocess.Popen[str] | None = None
         self.connection_updates: SimpleQueue[tuple[str, str]] = SimpleQueue()
+        self.available_nodes: set[str] | None = None
         self.config_path = CONFIG
         self.log_path = LOG
         self._build_style()
@@ -200,8 +201,8 @@ class NodeDoctorGUI(tk.Tk):
                             command=self._change_sites).pack(side="left", padx=(0, 12))
         ttk.Label(page, text="勾选的网站都要通过。取消全部勾选时，使用高级设置里的体检地址。",
                   style="Muted.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", padx=10, pady=5)
-        ttk.Label(page, text="改完点上方「保存配置」，下次启动医生时生效。",
-                  style="Muted.TLabel").grid(row=3, column=0, columnspan=3, sticky="w", padx=10)
+        self.rules_hint = ttk.Label(page, style="Muted.TLabel")
+        self.rules_hint.grid(row=3, column=0, columnspan=3, sticky="w", padx=10)
         lists = []
         for column, label in enumerate(("客户端节点", "偏好名单（从上往下试）", "黑名单")):
             ttk.Label(page, text=label).grid(row=4, column=column, sticky="w", padx=10, pady=(8, 3))
@@ -256,6 +257,7 @@ class NodeDoctorGUI(tk.Tk):
         return tomllib.loads(self.editor.get("1.0", "end-1c"))
 
     def _select_target(self, _event=None) -> None:
+        self.available_nodes = None
         self.nodes.delete(0, "end")
         self._show_target()
 
@@ -264,9 +266,19 @@ class NodeDoctorGUI(tk.Tk):
         target = self._raw_config()["targets"][index] if index >= 0 else {}
         for key, var in self.site_vars.items():
             var.set(key in target.get("sites", []))
+        missing = 0
         for key, nodes in (("preference", self.preferred_nodes), ("blacklist", self.blocked_nodes)):
             nodes.delete(0, "end")
-            nodes.insert("end", *target.get(key, []))
+            for name in target.get(key, []):
+                unmatched = self.available_nodes is not None and name not in self.available_nodes
+                nodes.insert("end", f"【未匹配】{name}" if unmatched else name)
+                if unmatched:
+                    nodes.itemconfigure("end", foreground="#fbbf24")
+                    missing += 1
+        hint = "改完点「保存配置」，下次启动医生时生效。"
+        if missing:
+            hint = f"{missing} 项在客户端当前名单里找不到。{hint}"
+        self.rules_hint.configure(text=hint)
 
     def _update_editor(self, values: dict, index: int | None = None) -> bool:
         try:
@@ -351,13 +363,16 @@ class NodeDoctorGUI(tk.Tk):
             url = controller.api.rstrip("/") + "/proxies/" + urllib.parse.quote(group, safe="")
             with urllib.request.urlopen(url, timeout=3) as response:
                 data = json.loads(response.read())
-            names = data.get("all", [])
+            names = data["all"]
+            if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+                raise ValueError("客户端返回的节点列表无效")
         except Exception as exc:
             messagebox.showerror("读取失败", f"无法读取控制口节点列表。\n{exc}")
             return
         self.nodes.delete(0, "end")
-        for name in names:
-            self.nodes.insert("end", name)
+        self.nodes.insert("end", *names)
+        self.available_nodes = set(names)
+        self._show_target()
 
     def _load_config(self) -> None:
         if not self.config_path.exists():
