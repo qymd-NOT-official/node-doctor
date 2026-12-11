@@ -1,6 +1,6 @@
 # node-doctor · 节点医生
 
-代理出口死了，自动换活节点。零依赖，纯 Python 标准库，一百来行正经代码。
+代理出口死了，自动换活节点。零依赖，纯 Python 标准库。
 
 ## 为什么造它
 
@@ -16,7 +16,8 @@
 - **用真实目标体检**——你要哪个站通，就测哪个站。延迟会骗人，目标站的
   状态码不会；
 - **偏好名单 + 黑名单**——换节点按你的口味来，名不副实的节点永远不选；
-- **多目标各自盯**——通用出口和「挑食」的特定应用可以分开体检、分开钉节点；
+- **网站体检**——可选择 ChatGPT 和 DMM GAMES。候选线路须通过同一策略组的全部体检；
+- **OpenAI 官方状态心跳**——可选，每分钟查询公开状态，状态变化时写日志；
 - **全灭就躺平**——节点成片死亡是有涨落的，扫不到活口就安静等回潮，
   不空转、不刷错误；
 - **平时不打扰**——出口活着它一句话都不说；日志半 MB 封顶，自己砍头留尾。
@@ -39,12 +40,15 @@ Windows 下双击 `node_doctor.vbs` 可以隐藏黑窗运行；想开机自启�
 
 ## 配置
 
+Windows 下双击 `node_doctor_gui.vbs` 打开界面。「节点名单和网站」里可以选体检目标、读取客户端节点、编辑两张名单和勾选网站。保存配置后重新启动医生生效。「快速设置」里的 OpenAI 心跳可以单独开启。
+
 `config.example.toml` 里有逐行注释，核心就三块：
 
 - `[[controllers]]`：客户端内核的控制口 + 对应的本地代理口，可配多个候选，
   从上到下找第一个活的；
-- `[[targets]]`：一个体检目标 = 一个策略组 + 一个探测地址 + 期望状态码 +
-  偏好/黑名单。多个 `[[targets]]` 各管各的；
+- `[[targets]]`：每个目标设置策略组、偏好名单、黑名单，以及网站预设或自定义探测地址。同组目标一起体检，候选按配置顺序试，任一黑名单命中便跳过；
+- `sites`：可填 `["chatgpt", "dmm"]`。勾选的网站都须返回 HTTP 200，空名单沿用 `probe_url` 和 `expect`；
+- `openai_heartbeat`：查询 [OpenAI 官方状态](https://status.openai.com/)。网站体检检查公开入口，心跳报告官方整体服务状态。登录后的会话和游戏需通过应用本身验证；
 - 节奏参数：体检间隔、全灭躺平时长、延迟上限。
 
 配置里 `expect` 的妙用：有些 API 不带钥匙本来就该回 401/421——
@@ -68,4 +72,4 @@ It health-checks your proxy exit against the *real sites you care about*
 and pins the first node that actually works. Zero dependencies, stdlib only,
 Python 3.11+. Multiple targets with independent probe URLs, per-target
 preference/blacklist, graceful backoff during fleet-wide outages.
-Read-only on the control API: never touches config files or system proxy.
+The app changes node selection through the control API and leaves system proxy settings alone.

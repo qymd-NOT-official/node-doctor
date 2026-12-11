@@ -11,6 +11,8 @@ probe_timeout = 6
 delay_limit = 4000
 # 日志文件；相对路径 = 配置文件所在目录
 log_path = "node_doctor.log"
+# 每分钟查询 OpenAI 公开服务状态，只记录变化。
+openai_heartbeat = false
 
 # 控制口候选，从上到下找第一个活着的。
 # api   = 客户端内核的 mihomo 兼容控制口（/version 能通就算活）
@@ -23,7 +25,7 @@ proxy = "http://127.0.0.1:12450"
 api = "http://127.0.0.1:9090"
 proxy = "http://127.0.0.1:7890"
 
-# 体检目标。每个目标独立判断、独立换节点，可以配多个。
+# 不同策略组独立工作，同一策略组内的目标一起体检。
 [[targets]]
 name = "通用出口"
 # 控制口里要操作的策略组名
@@ -31,6 +33,8 @@ group = "节点选择"
 # 拿得到 expect 状态码才算通；快、无登录页的小地址最好
 probe_url = "http://www.gstatic.com/generate_204"
 expect = 204
+# 可选 chatgpt、dmm。勾选项都要通过。留空时沿用上面的探测地址。
+sites = []
 # 偏好名单：换节点时按顺序试，越前越优先
 preference = ["节点B-优选", "节点C-备用", "节点D-再次"]
 # 黑名单：名不副实、出口不对、你讨厌的，永远不选
