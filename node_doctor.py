@@ -193,6 +193,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="节点医生：代理出口死了自动换活节点")
     ap.add_argument("-c", "--config", default=str(Path(__file__).with_name("config.toml")))
     ap.add_argument("--once", action="store_true", help="体检一轮就退出")
+    ap.add_argument("--report-status", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     cfg_path = Path(args.config)
@@ -214,16 +215,20 @@ def main() -> None:
         return
 
     log("节点医生上岗（出口死了才出手，平时不打扰）")
-    attached = None
+    attached = ""
     while True:
         ctl = find_controller()
         if ctl is None:
-            if attached:
-                log("代理客户端没在跑，盯着等它回来…")
+            if attached is not None:
+                if args.report_status:
+                    print("STATUS waiting", flush=True)
+                log("等待代理客户端连接，连上后自动开始体检…")
                 attached = None
             time.sleep(CFG.check_every)
             continue
         if attached != ctl.api:
+            if args.report_status:
+                print("STATUS connected", flush=True)
             groups = "、".join(f"「{t.name}」钉「{current(ctl, t.group)}」" for t in CFG.targets)
             log(f"已连接控制口 {ctl.api}，{groups}")
             attached = ctl.api

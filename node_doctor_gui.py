@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import os
 import json
 import subprocess
 import sys
@@ -13,12 +12,18 @@ import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Thread
 from tkinter import filedialog, messagebox, ttk
 
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = ROOT / "config.toml"
 LOG = ROOT / "node_doctor.log"
+CONNECTION_LABELS = {
+    "STATUS waiting": "等待代理客户端连接",
+    "STATUS connected": "已连接 · 正在体检",
+}
 
 
 class NodeDoctorGUI(tk.Tk):
@@ -29,6 +34,7 @@ class NodeDoctorGUI(tk.Tk):
         self.minsize(760, 520)
         self.configure(bg="#111827")
         self.process: subprocess.Popen[str] | None = None
+        self.connection_updates: SimpleQueue[str] = SimpleQueue()
         self.config_path = CONFIG
         self._build_style()
         self._build_ui()
@@ -59,13 +65,16 @@ class NodeDoctorGUI(tk.Tk):
         self.status.pack(side="right", pady=8)
 
         bar = ttk.Frame(self)
-        bar.pack(fill="x", padx=24, pady=(0, 12))
+        bar.pack(fill="x", padx=24)
         ttk.Button(bar, text="打开配置", command=self._choose_config).pack(side="left")
         ttk.Button(bar, text="保存配置", style="Accent.TButton", command=self._save_config).pack(side="left", padx=8)
         ttk.Button(bar, text="启动医生", style="Accent.TButton", command=self._start).pack(side="left", padx=(20, 8))
         ttk.Button(bar, text="停止医生", style="Danger.TButton", command=self._stop).pack(side="left")
         self.path_label = ttk.Label(bar, text=str(CONFIG), style="Muted.TLabel")
         self.path_label.pack(side="right")
+        hint = ttk.Label(self, style="Muted.TLabel",
+                         text="樱花猫手动选线后，体检通过就继续使用。体检失败时，节点医生可能自动换线。")
+        hint.pack(fill="x", padx=24, pady=(4, 8))
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=24, pady=(0, 24))
@@ -99,11 +108,11 @@ class NodeDoctorGUI(tk.Tk):
 
     def _build_quick(self, parent: ttk.Frame) -> None:
         content = ttk.Frame(parent, style="Card.TFrame")
-        content.pack(fill="both", expand=True, padx=28, pady=24)
+        content.pack(fill="both", expand=True, padx=28, pady=16)
         ttk.Label(content, text="常用设置", font=("Segoe UI", 16, "bold"),
                   background="#1f2937", foreground="#f9fafb").grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Label(content, text="节点名单和多目标规则请在高级设置里编辑。节点选择器会直接读取客户端返回的原名。",
-                  background="#1f2937", foreground="#9ca3af").grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 18))
+                  background="#1f2937", foreground="#9ca3af").grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 12))
         self.quick_vars = {}
         fields = [("体检间隔（秒）", "check_every", 20), ("全灭重试（秒）", "dead_retry", 60),
                   ("体检超时（秒）", "probe_timeout", 6), ("延迟上限（毫秒）", "delay_limit", 4000)]
@@ -114,7 +123,7 @@ class NodeDoctorGUI(tk.Tk):
             self.quick_vars[key] = var
             ttk.Entry(content, textvariable=var, width=14).grid(row=row, column=col + 1, sticky="w", padx=(12, 32), pady=7)
 
-        ttk.Separator(content).grid(row=5, column=0, columnspan=4, sticky="ew", pady=18)
+        ttk.Separator(content).grid(row=5, column=0, columnspan=4, sticky="ew", pady=10)
         ttk.Label(content, text="节点读取助手", font=("Segoe UI", 13, "bold"),
                   background="#1f2937", foreground="#f9fafb").grid(row=6, column=0, columnspan=2, sticky="w")
         ttk.Label(content, text="策略组", background="#1f2937", foreground="#d1d5db").grid(row=7, column=0, sticky="w", pady=(12, 6))
@@ -123,7 +132,7 @@ class NodeDoctorGUI(tk.Tk):
         ttk.Button(content, text="读取节点列表", command=self._fetch_nodes).grid(row=7, column=2, sticky="w", pady=(12, 6))
         self.nodes = tk.Listbox(content, height=8, width=52, bg="#111827", fg="#e5e7eb",
                                 selectbackground="#2563eb", relief="flat", font=("Segoe UI", 10))
-        self.nodes.grid(row=8, column=0, columnspan=3, sticky="nsew", pady=(4, 16))
+        self.nodes.grid(row=8, column=0, columnspan=3, sticky="nsew", pady=(4, 8))
         content.rowconfigure(8, weight=1)
         content.columnconfigure(3, weight=1)
         ttk.Button(content, text="应用快速设置", style="Accent.TButton", command=self._apply_quick).grid(row=9, column=0, sticky="w")
@@ -200,25 +209,39 @@ class NodeDoctorGUI(tk.Tk):
         except OSError as exc:
             messagebox.showerror("保存失败", str(exc))
             return False
-        self.status.configure(text="配置已保存")
+        if self.process is None:
+            self.status.configure(text="配置已保存")
         return True
 
     def _start(self) -> None:
         if self.process and self.process.poll() is None:
-            self.status.configure(text="正在运行")
             return
         if not self._save_config():
             return
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         executable = str(pythonw if pythonw.exists() else sys.executable)
         try:
-            self.process = subprocess.Popen([executable, str(ROOT / "node_doctor.py"), "-c", str(self.config_path)],
-                                            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.process = subprocess.Popen(
+                [executable, str(ROOT / "node_doctor.py"), "-c", str(self.config_path), "--report-status"],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         except OSError as exc:
             messagebox.showerror("启动失败", str(exc))
             return
-        self.status.configure(text="运行中")
+        self.connection_updates = SimpleQueue()
+        Thread(target=self._read_connection_status, args=(self.process, self.connection_updates), daemon=True).start()
+        self.status.configure(text="正在连接代理客户端")
+
+    @staticmethod
+    def _read_connection_status(process: subprocess.Popen[str], updates: SimpleQueue[str]) -> None:
+        assert process.stdout is not None
+        with process.stdout as output:
+            for line in output:
+                label = CONNECTION_LABELS.get(line.rstrip())
+                if label:
+                    updates.put(label)
 
     def _stop(self) -> None:
         if self.process and self.process.poll() is None:
@@ -231,9 +254,16 @@ class NodeDoctorGUI(tk.Tk):
         self.status.configure(text="已停止")
 
     def _poll(self) -> None:
-        if self.process and self.process.poll() is not None:
-            self.process = None
-            self.status.configure(text="已退出")
+        if self.process:
+            if self.process.poll() is not None:
+                self.process = None
+                self.status.configure(text="已退出")
+            else:
+                try:
+                    while True:
+                        self.status.configure(text=self.connection_updates.get_nowait())
+                except Empty:
+                    pass
         if LOG.exists():
             try:
                 lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-500:]
