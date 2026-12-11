@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -27,6 +28,7 @@ import tomllib
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock, Thread
 
@@ -183,11 +185,41 @@ def current(ctl: Controller, group: str) -> str:
         return "?"
 
 
-def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> None:
+@contextmanager
+def line_guard(ctl: Controller, group: str):
+    """Keep a timed trial and routine repair from writing the same selector."""
+    if sys.platform != "win32":
+        yield True
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.ReleaseMutex.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    name = hashlib.sha256(f"{ctl.api.rstrip('/')}\n{group}".encode()).hexdigest()
+    mutex = kernel.CreateMutexW(None, False, f"Local\\NodeDoctor-{name}")
+    if not mutex:
+        yield False
+        return
+    acquired = kernel.WaitForSingleObject(mutex, 0) in (0, 0x80)
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            kernel.ReleaseMutex(mutex)
+        kernel.CloseHandle(mutex)
+
+
+def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> bool:
     original = current(ctl, target.group)
     if original == "?":
         log(f"「{target.group}」暂时无法确认当前线路，等下轮再试")
-        return
+        return False
     selected = original
     log(f"「{target.name}」出口不通，当前节点「{original}」，开始扫活口…")
     banned = {node for item in group_targets for node in item.blacklist}
@@ -206,7 +238,7 @@ def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> None:
             continue
         if current(ctl, target.group) != selected:
             log(f"「{target.group}」线路已变更，等下轮按新线路体检")
-            return
+            return False
         try:
             pin(ctl, target.group, node)
         except Exception:
@@ -214,14 +246,14 @@ def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> None:
         selected = node
         if all(net_ok(ctl, item) for item in group_targets) and current(ctl, target.group) == selected:
             log(f"✓ 「{target.group}」换到「{node}」（最长 {max(delays)}ms），体检通过")
-            return
+            return False
     if selected != original and current(ctl, target.group) == selected:
         try:
             pin(ctl, target.group, original)
         except Exception:
             log(f"「{target.group}」恢复原线路失败")
     log(f"「{target.group}」没有通过全部体检的候选线路，{CFG.dead_retry} 秒后再试")
-    time.sleep(CFG.dead_retry)
+    return True
 
 
 def ward_round(ctl: Controller) -> None:
@@ -229,9 +261,14 @@ def ward_round(ctl: Controller) -> None:
     for target in CFG.targets:
         groups.setdefault(target.group, []).append(target)
     for targets in groups.values():
-        failed = next((target for target in targets if not net_ok(ctl, target)), None)
-        if failed:
-            fix(ctl, failed, targets)
+        backoff = False
+        with line_guard(ctl, targets[0].group) as available:
+            if available:
+                failed = next((target for target in targets if not net_ok(ctl, target)), None)
+                if failed:
+                    backoff = fix(ctl, failed, targets)
+        if backoff:
+            time.sleep(CFG.dead_retry)
 
 
 def openai_heartbeat() -> str:

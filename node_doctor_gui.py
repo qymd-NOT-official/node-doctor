@@ -18,6 +18,7 @@ from threading import Thread
 from tkinter import filedialog, messagebox, ttk
 
 from node_doctor import SITE_PRESETS, Controller, find_controller, load_config
+from node_doctor_jp_panel import JpPanel
 
 
 ROOT = Path(__file__).resolve().parent
@@ -143,16 +144,19 @@ class NodeDoctorGUI(tk.Tk):
         self.tabs.pack(fill="both", expand=True, padx=24, pady=(0, 24))
         quick_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         self.rules_frame = ttk.Frame(self.tabs, style="Card.TFrame")
+        self.jp_panel = JpPanel(self.tabs, self._raw_config)
         config_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         log_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         self.tabs.add(quick_frame, text="快速设置")
         self.tabs.add(self.rules_frame, text="节点名单和网站")
+        self.tabs.add(self.jp_panel, text="日服深度体检")
         self.tabs.add(config_frame, text="高级设置 · TOML")
         self.tabs.add(log_frame, text="运行日志")
 
         self._build_quick(quick_frame)
         self._build_rules()
         self.tabs.bind("<<NotebookTabChanged>>", self._refresh_rules)
+        self.tabs.bind("<<NotebookTabChanged>>", self._refresh_jp, add="+")
 
         self.editor = tk.Text(config_frame, wrap="none", undo=True, bg="#111827", fg="#e5e7eb",
                               insertbackground="white", selectbackground="#2563eb", relief="flat",
@@ -274,6 +278,10 @@ class NodeDoctorGUI(tk.Tk):
 
     def _raw_config(self):
         return tomllib.loads(self.editor.get("1.0", "end-1c"))
+
+    def _refresh_jp(self, _event=None):
+        if self.tabs.select() == str(self.jp_panel):
+            self.jp_panel.refresh_groups()
 
     def _select_target(self, _event=None) -> None:
         self.available_nodes = None
@@ -423,6 +431,7 @@ class NodeDoctorGUI(tk.Tk):
         self.editor.delete("1.0", "end")
         self._load_config()
         self._refresh_rules()
+        self._refresh_jp()
 
     def _save_config(self) -> bool:
         try:
