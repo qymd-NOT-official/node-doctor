@@ -105,6 +105,21 @@ class NodeDoctorGUI(tk.Tk):
         style.configure("TNotebook", background="#111827", borderwidth=0)
         style.configure("TNotebook.Tab", padding=(16, 8), background="#1f2937", foreground="#d1d5db")
 
+        unchecked = tk.PhotoImage(master=self, width=20, height=16)
+        unchecked.put("#94a3b8", to=(0, 0, 16, 16))
+        unchecked.put("#111827", to=(1, 1, 15, 15))
+        checked = tk.PhotoImage(master=self, width=20, height=16)
+        checked.put("#2563eb", to=(0, 0, 16, 16))
+        for x, y in ((3, 7), (4, 8), (5, 9), (6, 10), (7, 9), (8, 8), (9, 7), (10, 6), (11, 5), (12, 4)):
+            checked.put("#ffffff", to=(x, y, x + 1, y + 2))
+        self.checkbox_images = (unchecked, checked)
+        style.element_create("NodeDoctor.indicator", "image", unchecked, ("selected", checked))
+        layout = style.layout("TCheckbutton")
+        layout[0][1]["children"][0] = ("NodeDoctor.indicator", {"side": "left"})
+        style.layout("NodeDoctor.TCheckbutton", layout)
+        style.configure("NodeDoctor.TCheckbutton", background="#1f2937", foreground="#e5e7eb")
+        style.map("NodeDoctor.TCheckbutton", background=[("active", "#374151")])
+
     def _build_ui(self) -> None:
         header = ttk.Frame(self)
         header.pack(fill="x", padx=24, pady=(22, 10))
@@ -177,8 +192,10 @@ class NodeDoctorGUI(tk.Tk):
 
         ttk.Separator(content).grid(row=5, column=0, columnspan=4, sticky="ew", pady=10)
         self.heartbeat_enabled = tk.BooleanVar()
-        ttk.Checkbutton(content, text="监测 OpenAI 官方服务状态", variable=self.heartbeat_enabled,
-                        command=self._set_heartbeat).grid(row=6, column=0, columnspan=4, sticky="w")
+        ttk.Checkbutton(
+            content, text="监测 OpenAI 官方服务状态", variable=self.heartbeat_enabled,
+            style="NodeDoctor.TCheckbutton", command=self._set_heartbeat,
+        ).grid(row=6, column=0, columnspan=4, sticky="w")
         self.heartbeat_status = ttk.Label(content, text="心跳未运行", background="#1f2937", foreground="#d1d5db")
         self.heartbeat_status.grid(row=7, column=0, columnspan=4, sticky="w", pady=(4, 16))
         ttk.Button(content, text="应用快速设置", style="Accent.TButton",
@@ -197,8 +214,10 @@ class NodeDoctorGUI(tk.Tk):
         ttk.Label(sites_bar, text="网站体检").pack(side="left", padx=(0, 8))
         self.site_vars = {key: tk.BooleanVar() for key in SITE_PRESETS}
         for key, (label, _) in SITE_PRESETS.items():
-            ttk.Checkbutton(sites_bar, text=label, variable=self.site_vars[key],
-                            command=self._change_sites).pack(side="left", padx=(0, 12))
+            ttk.Checkbutton(
+                sites_bar, text=label, variable=self.site_vars[key],
+                style="NodeDoctor.TCheckbutton", command=self._change_sites,
+            ).pack(side="left", padx=(0, 12))
         ttk.Label(page, text="勾选的网站都要通过。取消全部勾选时，使用高级设置里的体检地址。",
                   style="Muted.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", padx=10, pady=5)
         self.rules_hint = ttk.Label(page, style="Muted.TLabel")
