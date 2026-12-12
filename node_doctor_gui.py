@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from node_doctor import SITE_PRESETS, Controller, find_controller, load_config
 from node_doctor_jp_panel import JpPanel
@@ -79,7 +79,8 @@ class NodeDoctorGUI(tk.Tk):
         self.title("节点医生")
         self.geometry("980x700")
         self.minsize(760, 520)
-        self.configure(bg="#111827")
+        self.configure(bg="#ece9d8")
+        self.saved_text = None
         self.process: subprocess.Popen[str] | None = None
         self.connection_updates: SimpleQueue[tuple[str, str]] = SimpleQueue()
         self.available_nodes: set[str] | None = None
@@ -88,67 +89,69 @@ class NodeDoctorGUI(tk.Tk):
         self._build_style()
         self._build_ui()
         self._load_config()
+        self.editor.bind("<<Modified>>", self._modified)
+        self.bind("<Control-s>", lambda _: (self._save_config(), "break")[1])
+        for var in self.quick_vars.values():
+            var.trace_add("write", lambda *_: self._modified())
+        self._modified()
         self.after(500, self._poll)
         self.protocol("WM_DELETE_WINDOW", self._close)
 
     def _build_style(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
-        style.configure("TFrame", background="#111827")
-        style.configure("Card.TFrame", background="#1f2937")
-        style.configure("TLabel", background="#111827", foreground="#e5e7eb", font=("Segoe UI", 10))
-        style.configure("Title.TLabel", background="#111827", foreground="#f9fafb", font=("Segoe UI", 22, "bold"))
-        style.configure("Muted.TLabel", background="#111827", foreground="#9ca3af", font=("Segoe UI", 9))
-        style.configure("TButton", padding=(12, 7), font=("Segoe UI", 10))
-        style.configure("Accent.TButton", background="#2563eb", foreground="white")
-        style.map("Accent.TButton", background=[("active", "#3b82f6")])
-        style.configure("Danger.TButton", background="#991b1b", foreground="white")
-        style.configure("TNotebook", background="#111827", borderwidth=0)
-        style.configure("TNotebook.Tab", padding=(16, 8), background="#1f2937", foreground="#d1d5db")
-
-        unchecked = tk.PhotoImage(master=self, width=20, height=16)
-        unchecked.put("#94a3b8", to=(0, 0, 16, 16))
-        unchecked.put("#111827", to=(1, 1, 15, 15))
-        checked = tk.PhotoImage(master=self, width=20, height=16)
-        checked.put("#2563eb", to=(0, 0, 16, 16))
-        for x, y in ((3, 7), (4, 8), (5, 9), (6, 10), (7, 9), (8, 8), (9, 7), (10, 6), (11, 5), (12, 4)):
-            checked.put("#ffffff", to=(x, y, x + 1, y + 2))
-        self.checkbox_images = (unchecked, checked)
-        style.element_create("NodeDoctor.indicator", "image", unchecked, ("selected", checked))
-        layout = style.layout("TCheckbutton")
-        layout[0][1]["children"][0] = ("NodeDoctor.indicator", {"side": "left"})
-        style.layout("NodeDoctor.TCheckbutton", layout)
-        style.configure("NodeDoctor.TCheckbutton", background="#1f2937", foreground="#e5e7eb")
-        style.map("NodeDoctor.TCheckbutton", background=[("active", "#374151")])
+        paper = "#ece9d8"
+        style.configure(".", background=paper, foreground="#172740", font="TkDefaultFont")
+        style.configure("Muted.TLabel", foreground="#46536a")
+        style.configure("TButton", padding=(9, 4), background="#f6f4e9",
+                        borderwidth=2, relief="raised", lightcolor="white", darkcolor="#888879")
+        style.map("TButton", relief=[("pressed", "sunken")], background=[("active", "#fff9dc")])
+        style.configure("TNotebook.Tab", padding=(12, 5))
+        style.map("TNotebook.Tab", background=[("selected", "#fffdf4")],
+                  foreground=[("selected", "#124e97")])
+        style.configure("TEntry", fieldbackground="white")
+        style.configure("Section.TLabel", foreground="#114b94", font=("TkDefaultFont", 11, "bold"))
 
     def _build_ui(self) -> None:
-        header = ttk.Frame(self)
-        header.pack(fill="x", padx=24, pady=(22, 10))
-        ttk.Label(header, text="节点医生", style="Title.TLabel").pack(side="left")
-        self.status = ttk.Label(header, text="未运行", style="Muted.TLabel")
-        self.status.pack(side="right", pady=8)
-
+        header = tk.Frame(self, bg="#174da7", padx=18, pady=9)
+        header.pack(fill="x")
+        badge = tk.Canvas(header, width=38, height=38, bg="#174da7", highlightthickness=0)
+        badge.pack(side="left", padx=(0, 12))
+        badge.create_rectangle(2, 2, 36, 36, fill="#f4fbff", outline="#84b9ff", width=2)
+        badge.create_polygon(16, 8, 23, 8, 23, 15, 30, 15, 30, 22, 23, 22,
+                             23, 30, 16, 30, 16, 22, 9, 22, 9, 15, 16, 15, fill="#278448")
+        tk.Label(header, text="节点医生", bg="#174da7", fg="white",
+                 font=("TkDefaultFont", 20, "bold")).pack(side="left")
+        tk.Label(header, text="线路体检控制台", bg="#174da7", fg="#e0eeff").pack(side="right")
+        footer = ttk.Frame(self, relief="sunken", padding=(8, 3))
+        footer.pack(side="bottom", fill="x")
+        self.file_status = ttk.Label(footer)
+        self.file_status.pack(side="left")
+        self.status = ttk.Label(footer, text="医生未运行")
+        self.status.pack(side="right")
         bar = ttk.Frame(self)
-        bar.pack(fill="x", padx=24)
+        bar.pack(fill="x", padx=14, pady=(8, 0))
         ttk.Button(bar, text="打开配置", command=self._choose_config).pack(side="left")
         ttk.Button(bar, text="保存配置", style="Accent.TButton", command=self._save_config).pack(side="left", padx=8)
         ttk.Button(bar, text="启动医生", style="Accent.TButton", command=self._start).pack(side="left", padx=(20, 8))
         ttk.Button(bar, text="停止医生", style="Danger.TButton", command=self._stop).pack(side="left")
-        self.path_label = ttk.Label(bar, text=str(CONFIG), style="Muted.TLabel")
+        self.path_label = ttk.Label(bar, text=CONFIG.name, style="Muted.TLabel")
         self.path_label.pack(side="right")
         hint = ttk.Label(self, style="Muted.TLabel",
                          text="樱花猫手动选线后，体检通过就继续使用。体检失败时，节点医生可能自动换线。")
         hint.pack(fill="x", padx=24, pady=(4, 8))
 
         self.tabs = ttk.Notebook(self)
-        self.tabs.pack(fill="both", expand=True, padx=24, pady=(0, 24))
+        self.tabs.pack(fill="both", expand=True, padx=14, pady=(0, 10))
         quick_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         self.rules_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         self.jp_panel = JpPanel(self.tabs, self._raw_config)
         config_frame = ttk.Frame(self.tabs, style="Card.TFrame")
         log_frame = ttk.Frame(self.tabs, style="Card.TFrame")
-        self.tabs.add(quick_frame, text="快速设置")
-        self.tabs.add(self.rules_frame, text="节点名单和网站")
+        self.tabs.add(self.rules_frame, text="体检设置")
+        self.tabs.add(quick_frame, text="间隔与监测")
+        self.quick_frame = quick_frame
+        self.tabs.enable_traversal()
         self.tabs.add(self.jp_panel, text="日服深度体检")
         self.tabs.add(config_frame, text="高级设置 · TOML")
         self.tabs.add(log_frame, text="运行日志")
@@ -158,8 +161,8 @@ class NodeDoctorGUI(tk.Tk):
         self.tabs.bind("<<NotebookTabChanged>>", self._refresh_rules)
         self.tabs.bind("<<NotebookTabChanged>>", self._refresh_jp, add="+")
 
-        self.editor = tk.Text(config_frame, wrap="none", undo=True, bg="#111827", fg="#e5e7eb",
-                              insertbackground="white", selectbackground="#2563eb", relief="flat",
+        self.editor = tk.Text(config_frame, wrap="none", undo=True, bg="#ffffff", fg="#182331",
+                              insertbackground="black", selectbackground="#2563eb", relief="flat",
                               padx=16, pady=14, font=("Cascadia Mono", 10))
         yscroll = ttk.Scrollbar(config_frame, orient="vertical", command=self.editor.yview)
         xscroll = ttk.Scrollbar(config_frame, orient="horizontal", command=self.editor.xview)
@@ -181,15 +184,16 @@ class NodeDoctorGUI(tk.Tk):
         content = ttk.Frame(parent, style="Card.TFrame")
         content.pack(fill="both", expand=True, padx=28, pady=16)
         ttk.Label(content, text="常用设置", font=("Segoe UI", 16, "bold"),
-                  background="#1f2937", foreground="#f9fafb").grid(row=0, column=0, columnspan=4, sticky="w")
+                  background="#ece9d8", foreground="#164b8a").grid(row=0, column=0, columnspan=4, sticky="w")
         ttk.Label(content, text="保存后，下次启动医生时使用新设置。",
-                  background="#1f2937", foreground="#9ca3af").grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 12))
+                  background="#ece9d8", foreground="#515969").grid(row=1, column=0, columnspan=4, sticky="w", pady=(4, 12))
         self.quick_vars = {}
+        self.quick_baseline = {}
         fields = [("体检间隔（秒）", "check_every", 20), ("全灭重试（秒）", "dead_retry", 60),
                   ("体检超时（秒）", "probe_timeout", 6), ("延迟上限（毫秒）", "delay_limit", 4000)]
         for index, (label, key, default) in enumerate(fields):
             row, col = 2 + index // 2, (index % 2) * 2
-            ttk.Label(content, text=label, background="#1f2937", foreground="#d1d5db").grid(row=row, column=col, sticky="w", pady=7)
+            ttk.Label(content, text=label, background="#ece9d8", foreground="#253043").grid(row=row, column=col, sticky="w", pady=7)
             var = tk.StringVar(value=str(default))
             self.quick_vars[key] = var
             ttk.Entry(content, textvariable=var, width=14).grid(row=row, column=col + 1, sticky="w", padx=(12, 32), pady=7)
@@ -200,7 +204,7 @@ class NodeDoctorGUI(tk.Tk):
             content, text="监测 OpenAI 官方服务状态", variable=self.heartbeat_enabled,
             style="NodeDoctor.TCheckbutton", command=self._set_heartbeat,
         ).grid(row=6, column=0, columnspan=4, sticky="w")
-        self.heartbeat_status = ttk.Label(content, text="心跳未运行", background="#1f2937", foreground="#d1d5db")
+        self.heartbeat_status = ttk.Label(content, text="心跳未运行", background="#ece9d8", foreground="#253043")
         self.heartbeat_status.grid(row=7, column=0, columnspan=4, sticky="w", pady=(4, 16))
         ttk.Button(content, text="应用快速设置", style="Accent.TButton",
                    command=self._apply_quick).grid(row=8, column=0, sticky="w")
@@ -209,30 +213,37 @@ class NodeDoctorGUI(tk.Tk):
         page = self.rules_frame
         page.columnconfigure((0, 1, 2), weight=1, uniform="lists")
         page.rowconfigure(5, weight=1)
-        self.target_picker = ttk.Combobox(page, state="readonly")
-        self.target_picker.grid(row=0, column=0, columnspan=2, sticky="ew", padx=10, pady=8)
-        self.target_picker.bind("<<ComboboxSelected>>", self._select_target)
-        ttk.Button(page, text="读取节点", command=self._fetch_nodes).grid(row=0, column=2, sticky="w", padx=10)
         sites_bar = ttk.Frame(page)
-        sites_bar.grid(row=1, column=0, columnspan=3, sticky="ew", padx=10)
-        ttk.Label(sites_bar, text="网站体检").pack(side="left", padx=(0, 8))
-        self.site_vars = {key: tk.BooleanVar() for key in SITE_PRESETS}
+        sites_bar.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(12, 2))
+        ttk.Label(sites_bar, text="1   测哪些网站", style="Section.TLabel").pack(side="left", padx=(0, 18))
+        self.site_vars = {}
         for key, (label, _) in SITE_PRESETS.items():
-            ttk.Checkbutton(
-                sites_bar, text=label, variable=self.site_vars[key],
-                style="NodeDoctor.TCheckbutton", command=self._change_sites,
-            ).pack(side="left", padx=(0, 12))
-        ttk.Label(page, text="勾选的网站都要通过。取消全部勾选时，使用高级设置里的体检地址。",
-                  style="Muted.TLabel").grid(row=2, column=0, columnspan=3, sticky="w", padx=10, pady=5)
-        self.rules_hint = ttk.Label(page, style="Muted.TLabel")
-        self.rules_hint.grid(row=3, column=0, columnspan=3, sticky="w", padx=10)
+            var = self.site_vars[key] = tk.BooleanVar()
+            ttk.Checkbutton(sites_bar, text=label, variable=var,
+                            command=self._change_sites).pack(side="left", padx=(0, 12))
+        ttk.Label(page, text="对下方选中的组生效。勾选的网站都要通过；留空沿用原体检地址。",
+                  style="Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", padx=12)
+        group_bar = ttk.Frame(page)
+        group_bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=10)
+        ttk.Label(group_bar, text="2   选择策略组", style="Section.TLabel").pack(side="left")
+        self.target_picker = ttk.Combobox(group_bar, state="readonly", width=24)
+        self.target_picker.pack(side="left", padx=10)
+        self.target_picker.bind("<<ComboboxSelected>>", self._select_target)
+        ttk.Button(group_bar, text="更改组名…", command=self._rename_group).pack(side="left")
+        ttk.Label(group_bar, text="策略组是客户端里的一组线路。", style="Muted.TLabel").pack(side="left", padx=8)
+        node_bar = ttk.Frame(page)
+        node_bar.grid(row=3, column=0, columnspan=3, sticky="ew", padx=12)
+        ttk.Label(node_bar, text="3   安排线路顺序", style="Section.TLabel").pack(side="left")
+        ttk.Button(node_bar, text="读取本组节点", command=self._fetch_nodes).pack(side="left", padx=10)
+        self.rules_hint = ttk.Label(node_bar, style="Muted.TLabel")
+        self.rules_hint.pack(in_=node_bar, side="left")
         lists = []
-        for column, label in enumerate(("客户端节点", "偏好名单（从上往下试）", "黑名单")):
+        for column, label in enumerate(("可选节点", "优先使用（从上往下试）", "不使用")):
             ttk.Label(page, text=label).grid(row=4, column=column, sticky="w", padx=10, pady=(8, 3))
             frame = ttk.Frame(page)
             frame.grid(row=5, column=column, sticky="nsew", padx=10)
-            nodes = tk.Listbox(frame, height=5, width=14, exportselection=False, bg="#111827",
-                               fg="#e5e7eb", selectbackground="#2563eb", font=("Segoe UI", 10))
+            nodes = tk.Listbox(frame, height=5, width=14, exportselection=False, bg="#ffffff",
+                               fg="#182331", selectbackground="#2563eb", font=("Segoe UI", 10))
             scroll = ttk.Scrollbar(frame, orient="vertical", command=nodes.yview)
             horizontal = ttk.Scrollbar(frame, orient="horizontal", command=nodes.xview)
             nodes.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
@@ -244,8 +255,8 @@ class NodeDoctorGUI(tk.Tk):
             lists.append(nodes)
         self.nodes, self.preferred_nodes, self.blocked_nodes = lists
         buttons = (
-            (("加偏好", lambda: self._edit_list("preference", "add")),
-             ("加黑名单", lambda: self._edit_list("blacklist", "add"))),
+            (("设为优先", lambda: self._edit_list("preference", "add")),
+             ("不使用", lambda: self._edit_list("blacklist", "add"))),
             (("上移", lambda: self._edit_list("preference", -1)),
              ("下移", lambda: self._edit_list("preference", 1)),
              ("移除", lambda: self._edit_list("preference", "remove"))),
@@ -257,7 +268,37 @@ class NodeDoctorGUI(tk.Tk):
             for label, command in actions:
                 ttk.Button(bar, text=label, command=command, width=5).pack(side="left", padx=(0, 3))
 
+    def _rename_group(self):
+        index = self.target_picker.current()
+        if index < 0:
+            return
+        old = self._raw_config()["targets"][index]["group"]
+        name = simpledialog.askstring("更改策略组", "输入客户端里显示的完整策略组名：",
+                                      initialvalue=old, parent=self)
+        if name and name.strip() != old and name.strip() and self._update_editor({"group": name.strip()}, index):
+            self._refresh_rules()
+
+    def _quick_changed(self):
+        return any(var.get() != self.quick_baseline.get(key) for key, var in self.quick_vars.items())
+
+    def _can_leave(self):
+        edited = self.editor.get("1.0", "end-1c") != self.loaded_text or self._quick_changed()
+        if not edited:
+            return True
+        save = messagebox.askyesnocancel("未保存的设置", "要先保存当前修改吗？", parent=self)
+        return save is False or (save is True and self._save_config())
+
+    def _modified(self, _event=None):
+        if self.editor.edit_modified():
+            self.editor.edit_modified(False)
+        text = self.editor.get("1.0", "end-1c")
+        dirty = text != self.saved_text or self._quick_changed()
+        status = "配置未保存" if dirty else "配置已保存"
+        self.file_status.configure(text=f"{status}  │  保存后，下次启动医生时生效")
+
     def _refresh_rules(self, _event=None) -> None:
+        if self.tabs.select() == str(self.quick_frame) and not self._quick_changed():
+            self._sync_quick_from_editor()
         if self.tabs.select() != str(self.rules_frame):
             return
         selected = self.target_picker.current()
@@ -300,9 +341,9 @@ class NodeDoctorGUI(tk.Tk):
                 unmatched = self.available_nodes is not None and name not in self.available_nodes
                 nodes.insert("end", f"【未匹配】{name}" if unmatched else name)
                 if unmatched:
-                    nodes.itemconfigure("end", foreground="#fbbf24")
+                    nodes.itemconfigure("end", foreground="#9b4600")
                     missing += 1
-        hint = "改完点「保存配置」，下次启动医生时生效。"
+        hint = "从左栏选节点，再点「设为优先」或「不使用」。"
         if missing:
             hint = f"{missing} 项在客户端当前名单里找不到。{hint}"
         self.rules_hint.configure(text=hint)
@@ -365,15 +406,7 @@ class NodeDoctorGUI(tk.Tk):
                 nodes.see(selected)
 
     def _apply_quick(self) -> None:
-        values = {}
-        for key, var in self.quick_vars.items():
-            value = var.get().strip()
-            if not value.isdigit():
-                messagebox.showerror("设置无效", f"{key} 需要填写数字")
-                return
-            values[key] = int(value)
-        if self._update_editor(values):
-            self._save_config()
+        self._save_config()
 
     def _fetch_nodes(self) -> None:
         index = self.target_picker.current()
@@ -402,13 +435,17 @@ class NodeDoctorGUI(tk.Tk):
         self._show_target()
 
     def _load_config(self) -> None:
+        self.saved_text = None
         if not self.config_path.exists():
             example = ROOT / "config.example.toml"
             if example.exists():
                 self.editor.insert("1.0", example.read_text(encoding="utf-8"))
                 self._sync_quick_from_editor()
+            self.loaded_text = self.editor.get("1.0", "end-1c")
             return
-        self.editor.insert("1.0", self.config_path.read_text(encoding="utf-8"))
+        self.saved_text = self.config_path.read_text(encoding="utf-8")
+        self.loaded_text = self.saved_text
+        self.editor.insert("1.0", self.saved_text)
         self._sync_quick_from_editor()
 
     def _sync_quick_from_editor(self) -> None:
@@ -417,17 +454,18 @@ class NodeDoctorGUI(tk.Tk):
         except tomllib.TOMLDecodeError:
             return
         for key, var in self.quick_vars.items():
-            if key in raw:
-                var.set(str(raw[key]))
+            default = {"check_every": 20, "dead_retry": 60, "probe_timeout": 6, "delay_limit": 4000}[key]
+            var.set(str(raw.get(key, default)))
+            self.quick_baseline[key] = var.get()
         self.heartbeat_enabled.set(raw.get("openai_heartbeat", False))
 
     def _choose_config(self) -> None:
         selected = filedialog.askopenfilename(title="选择 TOML 配置", initialdir=ROOT,
                                               filetypes=[("TOML 配置", "*.toml"), ("所有文件", "*.*")])
-        if not selected:
+        if not selected or not self._can_leave():
             return
         self.config_path = Path(selected)
-        self.path_label.configure(text=str(self.config_path))
+        self.path_label.configure(text=self.config_path.name)
         self.editor.delete("1.0", "end")
         self._load_config()
         self._refresh_rules()
@@ -437,12 +475,22 @@ class NodeDoctorGUI(tk.Tk):
         try:
             text = self.editor.get("1.0", "end-1c")
             tomllib.loads(text)
+            changed = {key: int(var.get()) for key, var in self.quick_vars.items()
+                       if var.get() != self.quick_baseline.get(key)}
+            if any(value < 0 for value in changed.values()):
+                raise ValueError("间隔和延迟需填写非负整数")
+            if changed:
+                text = update_toml(text, changed)
             self.config_path.write_text(text, encoding="utf-8")
+            if changed:
+                self.editor.delete("1.0", "end")
+                self.editor.insert("1.0", text)
+            self._sync_quick_from_editor()
         except (OSError, ValueError) as exc:
             messagebox.showerror("保存失败", str(exc))
             return False
-        if self.process is None:
-            self.status.configure(text="配置已保存")
+        self.loaded_text = self.saved_text = text
+        self._modified()
         return True
 
     def _start(self) -> None:
@@ -525,6 +573,8 @@ class NodeDoctorGUI(tk.Tk):
         self.after(700, self._poll)
 
     def _close(self) -> None:
+        if not self._can_leave():
+            return
         self._stop()
         self.destroy()
 
