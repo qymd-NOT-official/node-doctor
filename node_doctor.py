@@ -2,9 +2,7 @@
 # -*- coding: utf-8 -*-
 """node-doctor · 节点医生——代理出口死了，自动换活节点。
 
-机场节点的死活按小时翻篇，而客户端自带的「自动选择」只看延迟，
-不懂「这个节点能不能打开你要上的那个站」。节点医生用**真实目标**
-体检：你要哪个站通，就测哪个站；不通就按你的偏好名单换到活的。
+自动换线只看配置的连通性探测。网站检查单独运行，只报告结果。
 
 它只做两件事：通过 mihomo 兼容控制口（Clash / SakuraCat 及各类
 套壳客户端通用）测速、切节点。不碰配置文件，不改系统代理。
@@ -56,11 +54,6 @@ class Target:
     preference: list[str]
     blacklist: list[str]
     sites: tuple[str, ...] = ()
-
-    def probes(self) -> tuple[tuple[str, int], ...]:
-        if self.sites:
-            return tuple((SITE_PRESETS[site][1], 200) for site in self.sites)
-        return ((self.probe_url, self.expect),)
 
 
 @dataclass
@@ -138,16 +131,25 @@ def find_controller(controllers: list[Controller]) -> Controller | None:
     return None
 
 
-def net_ok(ctl: Controller, target: Target) -> bool:
-    """真实目标体检：走代理口拿到期望状态码才算通。"""
-    opener = urllib.request.build_opener(
+def proxy_opener(ctl: Controller) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
         urllib.request.ProxyHandler({"http": ctl.proxy, "https": ctl.proxy}))
-    return all(probe_ok(opener, url, expected) for url, expected in target.probes())
 
 
-def probe_ok(opener: urllib.request.OpenerDirector, url: str, expected: int) -> bool:
+def net_ok(ctl: Controller, target: Target) -> bool:
+    return probe_ok(proxy_opener(ctl), target.probe_url, target.expect, CFG.probe_timeout)
+
+
+def check_sites(ctl: Controller, sites: tuple[str, ...], timeout: int) -> dict[str, bool]:
+    """只检查当前出口上的网站，逐项报告。"""
+    opener = proxy_opener(ctl)
+    return {SITE_PRESETS[key][0]: probe_ok(opener, SITE_PRESETS[key][1], 200, timeout)
+            for key in dict.fromkeys(sites)}
+
+
+def probe_ok(opener: urllib.request.OpenerDirector, url: str, expected: int, timeout: int) -> bool:
     try:
-        with opener.open(url, timeout=CFG.probe_timeout) as resp:
+        with opener.open(url, timeout=timeout) as resp:
             return resp.status == expected
     except urllib.error.HTTPError as e:
         e.close()
@@ -215,18 +217,20 @@ def line_guard(ctl: Controller, group: str):
         kernel.CloseHandle(mutex)
 
 
-def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> bool:
-    original = current(ctl, target.group)
+def fix(ctl: Controller, target: Target, group_targets: list[Target], original: str) -> bool:
     if original == "?":
         log(f"「{target.group}」暂时无法确认当前线路，等下轮再试")
+        return False
+    if net_ok(ctl, target) or current(ctl, target.group) != original:
+        log(f"「{target.name}」复查已恢复或线路已变更，保留当前线路")
         return False
     selected = original
     log(f"「{target.name}」出口不通，当前节点「{original}」，开始扫活口…")
     banned = {node for item in group_targets for node in item.blacklist}
     candidates = dict.fromkeys(node for item in group_targets for node in item.preference)
-    urls = dict.fromkeys(url for item in group_targets for url, _ in item.probes())
+    urls = dict.fromkeys(item.probe_url for item in group_targets)
     for node in candidates:
-        if node in banned:
+        if node == original or node in banned:
             continue
         delays = []
         for url in urls:
@@ -236,6 +240,9 @@ def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> bool:
             delays.append(ms)
         if len(delays) != len(urls):
             continue
+        if selected == original and net_ok(ctl, target):
+            log(f"「{target.name}」测速期间已恢复，保留当前线路")
+            return False
         if current(ctl, target.group) != selected:
             log(f"「{target.group}」线路已变更，等下轮按新线路体检")
             return False
@@ -244,12 +251,14 @@ def fix(ctl: Controller, target: Target, group_targets: list[Target]) -> bool:
         except Exception:
             continue
         selected = node
+        log(f"「{target.group}」已试切到「{node}」，复查连通性")
         if all(net_ok(ctl, item) for item in group_targets) and current(ctl, target.group) == selected:
             log(f"✓ 「{target.group}」换到「{node}」（最长 {max(delays)}ms），体检通过")
             return False
     if selected != original and current(ctl, target.group) == selected:
         try:
             pin(ctl, target.group, original)
+            log(f"「{target.group}」已恢复原线路「{original}」")
         except Exception:
             log(f"「{target.group}」恢复原线路失败")
     log(f"「{target.group}」没有通过全部体检的候选线路，{CFG.dead_retry} 秒后再试")
@@ -264,9 +273,10 @@ def ward_round(ctl: Controller) -> None:
         backoff = False
         with line_guard(ctl, targets[0].group) as available:
             if available:
+                original = current(ctl, targets[0].group)
                 failed = next((target for target in targets if not net_ok(ctl, target)), None)
                 if failed:
-                    backoff = fix(ctl, failed, targets)
+                    backoff = fix(ctl, failed, targets, original)
         if backoff:
             time.sleep(CFG.dead_retry)
 
@@ -314,6 +324,7 @@ def main() -> None:
             pass
     ap = argparse.ArgumentParser(description="节点医生：代理出口死了自动换活节点")
     ap.add_argument("-c", "--config", default=str(Path(__file__).with_name("config.toml")))
+    ap.add_argument("--sites-only", action="store_true", help="只检查勾选的网站，不换线")
     ap.add_argument("--once", action="store_true", help="体检一轮就退出")
     ap.add_argument("--report-status", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -327,6 +338,17 @@ def main() -> None:
         sys.exit(f"配置读取失败：{error}")
     if not CFG.controllers or not CFG.targets:
         sys.exit("配置文件里 controllers 和 targets 都不能为空。")
+
+    if args.sites_only:
+        sites = tuple(site for t in CFG.targets for site in t.sites)
+        if not sites:
+            sys.exit("请先选择要检查的网站")
+        ctl = find_controller(CFG.controllers)
+        if ctl is None:
+            sys.exit("未连接代理客户端")
+        for name, ok in check_sites(ctl, sites, CFG.probe_timeout).items():
+            log(f"{name} 入口{'可访问' if ok else '未通过检查'}")
+        return
 
     if args.once:
         if CFG.openai_heartbeat:

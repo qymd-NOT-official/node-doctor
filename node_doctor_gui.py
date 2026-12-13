@@ -17,7 +17,7 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from node_doctor import SITE_PRESETS, Controller, find_controller, load_config
+from node_doctor import SITE_PRESETS, Controller, check_sites, find_controller, load_config
 from node_doctor_jp_panel import JpPanel
 
 
@@ -138,7 +138,7 @@ class NodeDoctorGUI(tk.Tk):
         self.path_label = ttk.Label(bar, text=CONFIG.name, style="Muted.TLabel")
         self.path_label.pack(side="right")
         hint = ttk.Label(self, style="Muted.TLabel",
-                         text="樱花猫手动选线后，体检通过就继续使用。体检失败时，节点医生可能自动换线。")
+                         text="连续两次联网检查失败才寻找其他线路。网站检查只报告结果。")
         hint.pack(fill="x", padx=24, pady=(4, 8))
 
         self.tabs = ttk.Notebook(self)
@@ -215,14 +215,17 @@ class NodeDoctorGUI(tk.Tk):
         page.rowconfigure(5, weight=1)
         sites_bar = ttk.Frame(page)
         sites_bar.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(12, 2))
-        ttk.Label(sites_bar, text="1   测哪些网站", style="Section.TLabel").pack(side="left", padx=(0, 18))
+        ttk.Label(sites_bar, text="1   网站检查", style="Section.TLabel").pack(side="left", padx=(0, 18))
         self.site_vars = {}
         for key, (label, _) in SITE_PRESETS.items():
             var = self.site_vars[key] = tk.BooleanVar()
             ttk.Checkbutton(sites_bar, text=label, variable=var,
                             command=self._change_sites).pack(side="left", padx=(0, 12))
-        ttk.Label(page, text="对下方选中的组生效。勾选的网站都要通过；留空沿用原体检地址。",
-                  style="Muted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", padx=12)
+        self.site_button = ttk.Button(sites_bar, text="检查当前出口", command=self._check_sites)
+        self.site_button.pack(side="left")
+        self.site_result = ttk.Label(page, text="勾选后点「检查当前出口」。网站检查不触发换线。",
+                                     style="Muted.TLabel")
+        self.site_result.grid(row=1, column=0, columnspan=3, sticky="w", padx=12)
         group_bar = ttk.Frame(page)
         group_bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=10)
         ttk.Label(group_bar, text="2   选择策略组", style="Section.TLabel").pack(side="left")
@@ -407,6 +410,48 @@ class NodeDoctorGUI(tk.Tk):
 
     def _apply_quick(self) -> None:
         self._save_config()
+
+    def _check_sites(self) -> None:
+        sites = tuple(key for key, var in self.site_vars.items() if var.get())
+        if not sites:
+            self.site_result.configure(text="请先勾选要检查的网站。")
+            return
+        try:
+            raw = self._raw_config()
+            controllers = [Controller(c["api"], c["proxy"]) for c in raw["controllers"]]
+            timeout = int(self.quick_vars["probe_timeout"].get())
+            if timeout <= 0:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            self.site_result.configure(text="请检查控制口、代理地址和体检超时设置。")
+            return
+        updates = SimpleQueue()
+        self.site_button.configure(state="disabled")
+        self.site_result.configure(text="正在检查当前出口…")
+
+        def work():
+            try:
+                ctl = find_controller(controllers)
+                if ctl is None:
+                    updates.put("未连接代理客户端，请先打开客户端。")
+                    return
+                results = check_sites(ctl, sites, timeout)
+                updates.put("　".join(f"{name} 入口{'可访问' if ok else '未通过检查'}"
+                                     for name, ok in results.items()) + "。仅供参考，不触发换线。")
+            except Exception:
+                updates.put("网站检查未完成，请检查代理设置。")
+
+        def poll():
+            try:
+                result = updates.get_nowait()
+            except Empty:
+                self.after(100, poll)
+                return
+            self.site_button.configure(state="normal")
+            self.site_result.configure(text=result)
+
+        Thread(target=work, daemon=True).start()
+        poll()
 
     def _fetch_nodes(self) -> None:
         index = self.target_picker.current()

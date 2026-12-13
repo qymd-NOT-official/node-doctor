@@ -2,9 +2,9 @@
 
 **测速是绿的，想上的站却打不开？让节点医生去那个站看一眼。**
 
-节点医生用你关心的网站给代理线路做体检。当前线路不通时，按你的优先名单找一条能用的；都不通，就等一会儿再查，不来回乱切。纯 Python 标准库，零第三方依赖。
+节点医生定期检查代理出口的连通性。连续两次检查失败才按优先名单后台测速，切换前再确认原线路仍然不通。纯 Python 标准库，零第三方依赖。
 
-- **按网站体检**：可选 ChatGPT、DMM GAMES。同一组线路要通过这组配置的全部体检才会被选中。
+- **手动检查网站**　勾选 ChatGPT、DMM GAMES 后点「检查当前出口」，分别查看访问结果。网站检查不会触发换线。
 - **你说了算**：给常用节点排优先级，把不想用的放进黑名单。
 - **不动系统代理**：通过 mihomo 兼容客户端的控制接口读取和切换节点，不修改代理客户端的配置文件。节点医生有自己的配置文件。
 - **没事不烦你**：正常时安静运行；可单独开启 OpenAI 状态提醒，变化才写日志。
@@ -33,7 +33,8 @@
 把 [`config.example.toml`](config.example.toml) 另存为 `config.toml`，填上客户端的控制地址、端口和策略组。已有配置的话，不用重新复制覆盖。
 
 ```bash
-python node_doctor.py --once   # 运行一轮体检
+python node_doctor.py --once   # 运行一轮联网检查，可能自动换线
+python node_doctor.py --sites-only  # 仅检查勾选的网站，不换线
 python node_doctor.py          # 常驻守护
 ```
 
@@ -43,8 +44,8 @@ Windows 下也可以双击 `node_doctor.vbs` 隐藏命令行窗口运行。若�
 
 - `[[controllers]]`：客户端内核的控制口 + 对应的本地代理口，可配多个候选，
   从上到下找第一个活的；
-- `[[targets]]`：每个目标设置策略组、偏好名单、黑名单，以及网站预设或自定义探测地址。同组目标一起体检，候选按配置顺序试，任一黑名单命中便跳过；
-- `sites`：可填 `["chatgpt", "dmm"]`。勾选的网站都须返回 HTTP 200，空名单沿用 `probe_url` 和 `expect`；
+- `[[targets]]`：每个目标设置策略组、偏好名单、黑名单，以及自动检查用的 probe_url 和 expect。同组目标一起体检，候选按配置顺序试，任一黑名单命中便跳过；
+- `sites`：可填 `["chatgpt", "dmm"]`。手动检查各网站入口是否返回 HTTP 200，结果只供参考。已有配置无需取消勾选；
 - `openai_heartbeat`：查询 [OpenAI 官方状态](https://status.openai.com/)。网站体检检查公开入口，心跳报告官方整体服务状态。登录后的会话和游戏需通过应用本身验证；
 - 节奏参数：体检间隔、全灭躺平时长、延迟上限。
 
@@ -64,9 +65,9 @@ Windows 下也可以双击 `node_doctor.vbs` 隐藏命令行窗口运行。若�
 ## English TL;DR
 
 A tiny watchdog for mihomo-compatible proxy clients (Clash family).
-It health-checks your proxy exit against the *real sites you care about*
-(not just latency), and when the exit dies, it walks your preference list
-and pins the first node that actually works. Zero dependencies, stdlib only,
+It checks connectivity using the configured probe URL and expected status.
+After two failures it tests alternatives in preference order and rechecks
+the current route before switching. Optional site checks only report results. Zero dependencies, stdlib only,
 Python 3.11+. Multiple targets with independent probe URLs, per-target
 preference/blacklist, graceful backoff during fleet-wide outages.
 The app changes node selection through the control API and leaves system proxy settings alone.

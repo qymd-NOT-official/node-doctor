@@ -33,7 +33,7 @@ group = "节点选择"
 # 拿得到 expect 状态码才算通；快、无登录页的小地址最好
 probe_url = "http://www.gstatic.com/generate_204"
 expect = 204
-# 可选 chatgpt、dmm。勾选项都要通过。留空时沿用上面的探测地址。
+# 可选 chatgpt、dmm。仅用于手动网站检查，自动换线始终使用上面的探测地址。
 sites = []
 # 偏好名单：在界面读取并添加真实节点。换线时从上往下试；空名单不会自动换线。
 preference = []
